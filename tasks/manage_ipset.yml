@@ -1,0 +1,125 @@
+---
+- name: "Build IP list for ipset"
+  ansible.builtin.set_fact:
+    ipset_entries: >-
+      {{
+        (ipset_item.list | default([])) +
+        ((lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list)
+          if ipset_item.file is defined else [])
+      }}
+  when: ipset_item.list is defined or ipset_item.file is defined
+  vars:
+    ipset_name: "{{ ipset_item.name }}"
+
+- name: "Debug entries from file"
+  ansible.builtin.debug:
+    msg: 
+      - "File: {{ ipset_item.file }}"
+      - "Entries count: {{ ipset_entries | length }}"
+      - "All entries: {{ ipset_entries }}"
+  when: 
+    - ipset_item.file is defined
+    - ipset_entries | length > 0
+  vars:
+    ipset_name: "{{ ipset_item.name }}"
+    ipset_entries: >-
+      {{
+        (lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list)
+      }}
+
+- name: "Manage ipset idempotently with restore"
+  when: ipset_name | length > 0
+  block:
+    - name: "Generate ipset restore script"
+      ansible.builtin.template:
+        src: ipset_restore.j2
+        dest: "/etc/ipset/{{ ipset_name }}.restore"
+        mode: '0644'
+      vars:
+        ipset_type: "{{ ipset_item.type | default('hash:net') }}"
+        ipset_entries: "{{ ipset_entries | default([]) }}"
+      register: ipset_script
+
+    - name: "Check if ipset needs update"
+      ansible.builtin.shell:
+        cmd: |
+          # Check if restore file exists and compare with current ipset
+          if [ ! -f "/etc/ipset/{{ ipset_name }}.restore" ]; then
+            echo "needs_update"
+            exit 0
+          fi
+          
+          # Check if ipset exists
+          if ! ipset list {{ ipset_name }} -n 2>/dev/null; then
+            echo "needs_update"
+            exit 0
+          fi
+          
+          # Check if type matches
+          current_type=$(ipset list {{ ipset_name }} | grep -oP 'Type: \K\S+')
+          desired_type="{{ ipset_item.type | default('hash:net') }}"
+          if [ "$current_type" != "$desired_type" ]; then
+            echo "needs_update"
+            exit 0
+          fi
+          
+          # Save current ipset to temp file
+          ipset save {{ ipset_name }} > /tmp/current_ipset_{{ ipset_name }}.save
+          
+          # Compare with desired restore file
+          if diff -q /tmp/current_ipset_{{ ipset_name }}.save /etc/ipset/{{ ipset_name }}.restore > /dev/null 2>&1; then
+            echo "no_update"
+          else
+            echo "needs_update"
+          fi
+          
+          rm -f /tmp/current_ipset_{{ ipset_name }}.save
+      register: ipset_status
+      changed_when: false
+      check_mode: false
+
+    - name: "Restore ipset if needed"
+      block:
+        - name: "Destroy existing ipset"
+          ansible.builtin.command:
+            cmd: "ipset destroy {{ ipset_name }}"
+          register: destroy_result
+          failed_when: false
+          changed_when: destroy_result.rc == 0
+
+        - name: "Restore ipset from script"
+          ansible.builtin.command:
+            cmd: "ipset restore -f /etc/ipset/{{ ipset_name }}.restore"
+          when: ipset_entries | length > 0
+          register: restore_result
+          changed_when: restore_result.rc == 0
+
+        - name: "Create empty ipset if no entries"
+          ansible.builtin.command:
+            cmd: "ipset create {{ ipset_name }} {{ ipset_item.type | default('hash:net') }} comment"
+          when: ipset_entries | length == 0
+          register: create_empty_result
+          failed_when: false
+          changed_when: create_empty_result.rc == 0
+
+        - name: "Save ipset configuration"
+          ansible.builtin.shell:
+            cmd: "ipset save {{ ipset_name }} > /etc/ipset/{{ ipset_name }}.save"
+          when: ipset_entries | length > 0
+          changed_when: true
+
+        - name: "Remove save file if ipset is empty"
+          ansible.builtin.file:
+            path: "/etc/ipset/{{ ipset_name }}.save"
+            state: absent
+          when: ipset_entries | length == 0
+      when: ipset_status.stdout == "needs_update"
+
+    - name: "Skip update - no changes needed"
+      ansible.builtin.debug:
+        msg: "No changes needed for ipset {{ ipset_name }}"
+      when: ipset_status.stdout == "no_update"
+
+  vars:
+    ipset_name: "{{ ipset_item.name }}"
+    ipset_entries: "{{ ipset_entries | default([]) }}"

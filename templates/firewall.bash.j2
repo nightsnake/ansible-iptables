@@ -16,13 +16,13 @@
 # @author Jeff Geerling
 
 # No spoofing.
-if [ -e /proc/sys/net/ipv4/conf/all/rp_filter ]
-then
-for filter in /proc/sys/net/ipv4/conf/*/rp_filter
-do
-echo 1 > $filter
-done
-fi
+#if [ -e /proc/sys/net/ipv4/conf/all/rp_filter ]
+#then
+#for filter in /proc/sys/net/ipv4/conf/*/rp_filter
+#do
+#echo 1 > $filter
+#done
+#fi
 
 # Set the default rules.
 {% if firewall_default_drop_input %}
@@ -73,6 +73,32 @@ iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
 
 {% for rule in firewall_block_rules %}
 {{ rule }}
+{% endfor %}
+
+# ipsets
+{# Rules for ipsets #}
+{% for rule in firewall_ipset_rules %}
+{% set chain = rule.chain | default('INPUT') %}
+{% set protocol = rule.protocol | default('all') %}
+{% if rule.action == 'drop' %}
+{% if protocol == 'all' %}
+iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j DROP
+{% else %}
+iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j DROP
+{% endif %}
+{% elif rule.action == 'reject' %}
+{% if protocol == 'all' %}
+iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j REJECT
+{% else %}
+iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j REJECT
+{% endif %}
+{% elif rule.action == 'accept' %}
+{% if protocol == 'all' %}
+iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j ACCEPT
+{% else %}
+iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j ACCEPT
+{% endif %}
+{% endif %}
 {% endfor %}
 
 # Open ports.

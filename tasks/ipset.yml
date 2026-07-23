@@ -1,0 +1,61 @@
+---
+- name: "Include OS-specific variables for ipset"
+  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
+  when: ansible_facts['os_family'] in ['Debian', 'Ubuntu', 'RedHat', 'CentOS', 'Fedora']
+  tags: ['always']
+
+- name: "Install required ipset packages"
+  ansible.builtin.package:
+    name: "{{ firewall_ipset_packages }}"
+    state: present
+  when: ansible_facts['os_family'] != "Windows"
+
+- name: "Create directory for ipset configuration backups"
+  ansible.builtin.file:
+    path: /etc/ipset
+    state: directory
+    mode: '0755'
+
+- name: "Get list of existing ipsets"
+  ansible.builtin.command: ipset list -n
+  register: existing_ipsets
+  changed_when: false
+  check_mode: false
+
+- name: "Ensure ipsets are in desired state"
+  ansible.builtin.include_tasks: manage_ipset.yml
+  loop: "{{ firewall_ipset_list }}"
+  loop_control:
+    loop_var: ipset_item
+  vars:
+    ipset_name: "{{ ipset_item.name }}"
+
+- name: "Remove ipsets not defined in configuration"
+  ansible.builtin.include_tasks: remove_ipset.yml
+  loop: "{{ existing_ipsets.stdout_lines }}"
+  loop_control:
+    loop_var: existing_ipset
+  when:
+    - firewall_flush_ipsets | bool
+    - existing_ipset not in (firewall_ipset_list | map(attribute='name') | list)
+
+- name: "Create unified restore file for all ipsets"
+  ansible.builtin.shell:
+    cmd: cat /etc/ipset/*.save > /etc/ipset/ipset.restore
+    creates: /etc/ipset/ipset.restore
+    executable: /bin/bash
+
+- name: "Create systemd service for ipset restore"
+  ansible.builtin.template:
+    src: ipset-restore.service.j2
+    dest: /etc/systemd/system/ipset-restore.service
+    mode: '0644'
+  when: ansible_facts['service_mgr'] == "systemd"
+  register: ipset_service
+
+- name: "Enable and start ipset-restore service"
+  ansible.builtin.systemd:
+    name: ipset-restore.service
+    enabled: true
+    daemon_reload: true
+  when: ipset_service.changed or ipset_service is not defined

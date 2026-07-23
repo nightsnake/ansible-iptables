@@ -1,66 +1,30 @@
 ---
-- name: Check if firewalld package is installed (on RHEL).
-  command: yum list installed firewalld
-  args:
-    warn: false
-  register: firewalld_installed
-  ignore_errors: true
-  changed_when: false
-  when:
-    - ansible_os_family == "RedHat"
-    - firewall_disable_firewalld
-  check_mode: false
+- name: "Disable other firewall services"
+  when: 
+    - not ansible_check_mode
+    - firewall_disable_ufw | bool or firewall_disable_firewalld | bool
+  block:
+    - name: "Disable UFW service"
+      ansible.builtin.service:
+        name: ufw
+        state: stopped
+        enabled: false
+      when: firewall_disable_ufw | bool
+      register: ufw_disabled
+      ignore_errors: true
 
-- name: Disable the firewalld service (on RHEL, if configured).
-  service:
-    name: firewalld
-    state: stopped
-    enabled: false
-  when:
-    - ansible_os_family == "RedHat"
-    - firewall_disable_firewalld
-    - firewalld_installed.rc == 0
+    - name: "Disable firewalld service"
+      ansible.builtin.service:
+        name: firewalld
+        state: stopped
+        enabled: false
+      when: firewall_disable_firewalld | bool
+      register: firewalld_disabled
+      ignore_errors: true
 
-- name: Check if ufw package is installed (on Ubuntu).
-  command: service ufw status
-  args:
-    warn: false
-  register: ufw_installed
-  ignore_errors: true
-  changed_when: false
-  when:
-    - ansible_distribution == "Ubuntu"
-    - firewall_disable_ufw
-  check_mode: false
-
-- name: Disable the ufw firewall (on Ubuntu, if configured).
-  service:
-    name: ufw
-    state: stopped
-    enabled: false
-  when:
-    - ansible_distribution == "Ubuntu"
-    - firewall_disable_ufw
-    - ufw_installed.rc == 0
-
-- name: Check if ufw package is installed (on Archlinux).
-  command: pacman -Q ufw
-  args:
-    warn: false
-  register: ufw_installed
-  ignore_errors: true
-  changed_when: false
-  when:
-    - ansible_distribution == "Archlinux"
-    - firewall_disable_ufw
-  check_mode: false
-
-- name: Disable the ufw firewall (on Archlinux, if configured).
-  service:
-    name: ufw
-    state: stopped
-    enabled: false
-  when:
-    - ansible_distribution == "Archlinux"
-    - firewall_disable_ufw
-    - ufw_installed.rc == 0
+    - name: "Display information about disabled firewalls"
+      ansible.builtin.debug:
+        msg: 
+          - "UFW disabled: {{ ufw_disabled.changed | default(false) if ufw_disabled is defined else 'not attempted' }}"
+          - "Firewalld disabled: {{ firewalld_disabled.changed | default(false) if firewalld_disabled is defined else 'not attempted' }}"
+      when: ufw_disabled is defined or firewalld_disabled is defined

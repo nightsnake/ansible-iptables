@@ -1,0 +1,5 @@
+{# templates/ipset_restore.j2 #}
+create {{ ipset_name }} {{ ipset_type }} comment
+{% for entry in ipset_entries %}
+add {{ ipset_name }} {{ entry }} comment "{{ ipset_name }}_entry"
+{% endfor %}

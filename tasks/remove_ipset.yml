@@ -1,0 +1,22 @@
+---
+- name: "Check if ipset exists before removal"
+  ansible.builtin.command: ipset list {{ existing_ipset }} -n
+  register: ipset_to_remove
+  failed_when: false
+  changed_when: false
+  check_mode: false
+  when: existing_ipset | length > 0
+
+- name: "Destroy ipset"
+  ansible.builtin.command:
+    cmd: ipset destroy {{ existing_ipset }}
+  when:
+    - existing_ipset | length > 0
+    - ipset_to_remove.rc == 0
+  changed_when: true
+
+- name: "Remove save file"
+  ansible.builtin.file:
+    path: "/etc/ipset/{{ existing_ipset }}.save"
+    state: absent
+  when: existing_ipset | length > 0

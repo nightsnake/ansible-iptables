@@ -7,22 +7,45 @@ firewall_flush_rules_and_chains: true
 firewall_template: firewall.bash.j2
 firewall_allowed_tcp_ports:
   - "22"
-  - "25"
-  - "80"
-  - "443"
 firewall_allowed_udp_ports: []
 firewall_forwarded_tcp_ports: []
 firewall_forwarded_udp_ports: []
 firewall_additional_rules: []
 firewall_enable_ipv6: true
 firewall_ip6_additional_rules: []
-firewall_log_dropped_packets: true
+firewall_log_dropped_packets: false
 firewall_block_rules: []
 
 # Set to true to ensure other firewall management software is disabled.
-firewall_disable_firewalld: false
-firewall_disable_ufw: false
+firewall_disable_firewalld: true
+firewall_disable_ufw: true
 
 firewall_default_drop_input: true
 firewall_default_drop_forward: true
 firewall_default_drop_output: false
+
+# IPSet management
+firewall_ipset_list: []
+# Example:
+# - name: "my_blacklist"
+#   type: "hash:net"          # optional, default "hash:net"
+#   list:                     # optional, mutually exclusive with 'file'
+#     - "192.168.1.0/24"
+#     - "10.0.0.1"
+#   file: "my_blacklist.txt"  # optional, file in files/ directory
+
+# Remove ipsets not in configuration
+firewall_flush_ipsets: false
+
+# IPSet packages (will be overridden in OS-specific vars)
+firewall_ipset_packages:
+  - ipset
+  - aggregate  # Default fallback
+
+# IPSet rules for iptables
+firewall_ipset_rules: []
+# Example:
+# - ipset: "my_blacklist"
+#   action: "drop"
+#   protocol: "all"
+#   chain: "INPUT
