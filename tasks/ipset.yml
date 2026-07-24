@@ -1,26 +1,47 @@
 ---
 - name: "Include OS-specific variables for ipset"
   ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
-  when: ansible_facts['os_family'] in ['Debian', 'Ubuntu', 'RedHat', 'CentOS', 'Fedora']
+  when: 
+    - ansible_facts['os_family'] != "Windows"
+    - ansible_facts['os_family'] in ['Debian', 'Ubuntu', 'RedHat', 'CentOS', 'Fedora']
   tags: ['always']
 
 - name: "Install required ipset packages"
   ansible.builtin.package:
     name: "{{ firewall_ipset_packages }}"
     state: present
-  when: ansible_facts['os_family'] != "Windows"
+  when: 
+    - ansible_facts['os_family'] != "Windows"
+    - firewall_ipset_packages is defined
+    - not ansible_check_mode  # Skip in check-mode
+  tags: ['ipset', 'packages']
 
 - name: "Create directory for ipset configuration backups"
   ansible.builtin.file:
     path: /etc/ipset
     state: directory
     mode: '0755'
+  when: not ansible_check_mode  # Skip in check-mode
+  tags: ['ipset', 'configuration']
 
 - name: "Get list of existing ipsets"
   ansible.builtin.command: ipset list -n
   register: existing_ipsets
   changed_when: false
   check_mode: false
+  failed_when: false  # Don't fail if ipset doesn't exist
+  when: not ansible_check_mode  # Skip in check-mode
+  tags: ['ipset', 'info']
+
+- name: "Set existing_ipsets fact for check-mode"
+  ansible.builtin.set_fact:
+    existing_ipsets:
+      stdout_lines: []
+      rc: 0
+  when: 
+    - ansible_check_mode
+    - firewall_ipset_list | length > 0
+  tags: ['ipset', 'info']
 
 - name: "Ensure ipsets are in desired state"
   ansible.builtin.include_tasks: manage_ipset.yml
@@ -29,6 +50,10 @@
     loop_var: ipset_item
   vars:
     ipset_name: "{{ ipset_item.name }}"
+  when: 
+    - not ansible_check_mode
+    - firewall_ipset_list | length > 0
+  tags: ['ipset', 'manage']
 
 - name: "Remove ipsets not defined in configuration"
   ansible.builtin.include_tasks: remove_ipset.yml
@@ -36,26 +61,44 @@
   loop_control:
     loop_var: existing_ipset
   when:
+    - not ansible_check_mode
     - firewall_flush_ipsets | bool
     - existing_ipset not in (firewall_ipset_list | map(attribute='name') | list)
+  tags: ['ipset', 'remove']
 
 - name: "Create unified restore file for all ipsets"
   ansible.builtin.shell:
     cmd: cat /etc/ipset/*.save > /etc/ipset/ipset.restore
     creates: /etc/ipset/ipset.restore
     executable: /bin/bash
+  when: not ansible_check_mode  # Skip in check-mode
+  tags: ['ipset', 'restore']
 
 - name: "Create systemd service for ipset restore"
   ansible.builtin.template:
     src: ipset-restore.service.j2
     dest: /etc/systemd/system/ipset-restore.service
     mode: '0644'
-  when: ansible_facts['service_mgr'] == "systemd"
+  when: 
+    - not ansible_check_mode
+    - ansible_service_mgr == "systemd"
+    - ansible_facts['os_family'] != "Windows"
   register: ipset_service
+  tags: ['ipset', 'systemd']
 
 - name: "Enable and start ipset-restore service"
   ansible.builtin.systemd:
     name: ipset-restore.service
-    enabled: true
-    daemon_reload: true
-  when: ipset_service.changed or ipset_service is not defined
+    enabled: yes
+    daemon_reload: yes
+  when: 
+    - not ansible_check_mode
+    - ansible_service_mgr == "systemd"
+    - ipset_service.changed or ipset_service is not defined
+  tags: ['ipset', 'systemd']
+
+- name: "Skip ipset management in check-mode"
+  ansible.builtin.debug:
+    msg: "Skipping ipset management in check-mode"
+  when: ansible_check_mode
+  tags: ['ipset', 'check-mode']

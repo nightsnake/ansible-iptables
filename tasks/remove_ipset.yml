@@ -5,12 +5,15 @@
   failed_when: false
   changed_when: false
   check_mode: false
-  when: existing_ipset | length > 0
+  when: 
+    - existing_ipset | length > 0
+    - not ansible_check_mode
 
 - name: "Destroy ipset"
   ansible.builtin.command:
     cmd: ipset destroy {{ existing_ipset }}
   when:
+    - not ansible_check_mode
     - existing_ipset | length > 0
     - ipset_to_remove.rc == 0
   changed_when: true
@@ -19,4 +22,6 @@
   ansible.builtin.file:
     path: "/etc/ipset/{{ existing_ipset }}.save"
     state: absent
-  when: existing_ipset | length > 0
+  when: 
+    - not ansible_check_mode
+    - existing_ipset | length > 0
