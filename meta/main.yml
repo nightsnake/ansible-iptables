@@ -1,26 +1,34 @@
 ---
-dependencies: []
-
 galaxy_info:
-  author: geerlingguy
-  description: Simple iptables firewall for most Unix-like systems.
-  company: "Midwestern Mac, LLC"
-  license: "license (BSD, MIT)"
-  min_ansible_version: 2.4
+  role_name: iptables
+  author: "Jeff Geerling, nightsnake"
+  description: "Ansible role to configure iptables and ip6tables firewall, with optional IPSet management."
+  license: "MIT"
+  min_ansible_version: "2.10"
+
   platforms:
-    - name: EL
+    - name: "Debian"
       versions:
-        - all
-    - name: Debian
+        - "buster"
+        - "bullseye"
+        - "bookworm"
+    - name: "Ubuntu"
       versions:
-        - all
-    - name: Ubuntu
+        - "focal"
+        - "jammy"
+    - name: "EL"
       versions:
-        - all
+        - "8"
+        - "9"
+
   galaxy_tags:
-    - networking
     - system
-    - security
     - firewall
     - iptables
-    - tcp
+    - ip6tables
+    - netfilter
+    - security
+    - networking
+    - ipset
+
+dependencies: []
