@@ -1,17 +1,17 @@
 ---
+- name: "Read entries from file"
+  ansible.builtin.set_fact:
+    file_entries: "{{ lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list }}"
+  when: 
+    - ipset_item.file is defined
+    - not ansible_check_mode
+
 - name: "Build IP list for ipset"
   ansible.builtin.set_fact:
-    ipset_entries: >-
-      {{
-        (ipset_item.list | default([])) +
-        ((lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list)
-          if ipset_item.file is defined else [])
-      }}
+    ipset_entries: "{{ (ipset_item.list | default([])) + file_entries }}"
   when: 
-    - ipset_item.list is defined or ipset_item.file is defined
+    - ipset_item.file is defined or ipset_item.list is defined
     - not ansible_check_mode
-  vars:
-    ipset_name: "{{ ipset_item.name }}"
 
 - name: "Debug entries from file"
   ansible.builtin.debug:
@@ -21,14 +21,7 @@
       - "All entries: {{ ipset_entries }}"
   when: 
     - ipset_item.file is defined
-    - ipset_entries | length > 0
     - not ansible_check_mode
-  vars:
-    ipset_name: "{{ ipset_item.name }}"
-    ipset_entries: >-
-      {{
-        (lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list)
-      }}
 
 - name: "Manage ipset idempotently"
   when: 

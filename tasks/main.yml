@@ -13,11 +13,6 @@
   ansible.builtin.include_tasks: ipset.yml
   when: firewall_ipset_list | length > 0
 
-- name: Flush iptables the first time playbook runs
-  ansible.builtin.command: >
-    iptables -F
-    creates=/etc/firewall.bash
-
 - name: Copy firewall script into place.
   ansible.builtin.template:
     src: firewall.bash.j2

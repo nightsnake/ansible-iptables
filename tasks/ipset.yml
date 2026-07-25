@@ -66,12 +66,33 @@
     - existing_ipset not in (firewall_ipset_list | map(attribute='name') | list)
   tags: ['ipset', 'remove']
 
+- name: "Check if any ipset save files exist"
+  ansible.builtin.find:
+    paths: /etc/ipset
+    patterns: "*.save"
+    file_type: file
+  register: ipset_save_files
+  when: not ansible_check_mode
+  tags: ['ipset', 'restore']
+
 - name: "Create unified restore file for all ipsets"
   ansible.builtin.shell:
-    cmd: cat /etc/ipset/*.save > /etc/ipset/ipset.restore
+    cmd: "cat /etc/ipset/*.save > /etc/ipset/ipset.restore"
     creates: /etc/ipset/ipset.restore
-    executable: /bin/bash
-  when: not ansible_check_mode  # Skip in check-mode
+  when: 
+    - not ansible_check_mode
+    - ipset_save_files.files | length > 0
+  tags: ['ipset', 'restore']
+
+- name: "Create empty restore file if no ipsets exist"
+  ansible.builtin.copy:
+    content: ""
+    dest: /etc/ipset/ipset.restore
+    force: false
+    mode: '0644'
+  when:
+    - not ansible_check_mode
+    - ipset_save_files.files | length == 0
   tags: ['ipset', 'restore']
 
 - name: "Create systemd service for ipset restore"
@@ -81,24 +102,17 @@
     mode: '0644'
   when: 
     - not ansible_check_mode
-    - ansible_service_mgr == "systemd"
-    - ansible_facts['os_family'] != "Windows"
+    - ansible_facts['service_mgr'] == "systemd"
   register: ipset_service
   tags: ['ipset', 'systemd']
 
 - name: "Enable and start ipset-restore service"
   ansible.builtin.systemd:
     name: ipset-restore.service
-    enabled: yes
-    daemon_reload: yes
+    enabled: true
+    daemon_reload: true
   when: 
     - not ansible_check_mode
-    - ansible_service_mgr == "systemd"
+    - ansible_facts['service_mgr'] == "systemd"
     - ipset_service.changed or ipset_service is not defined
   tags: ['ipset', 'systemd']
-
-- name: "Skip ipset management in check-mode"
-  ansible.builtin.debug:
-    msg: "Skipping ipset management in check-mode"
-  when: ansible_check_mode
-  tags: ['ipset', 'check-mode']

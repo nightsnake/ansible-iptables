@@ -80,26 +80,40 @@ iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
 {% for rule in firewall_ipset_rules %}
 {% set chain = rule.chain | default('INPUT') %}
 {% set protocol = rule.protocol | default('all') %}
+{% set ipset_name = rule.ipset %}
 {% if rule.action == 'drop' %}
 {% if protocol == 'all' %}
-iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j DROP
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j DROP
+fi
 {% else %}
-iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j DROP
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j DROP
+fi
 {% endif %}
 {% elif rule.action == 'reject' %}
 {% if protocol == 'all' %}
-iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j REJECT
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j REJECT
+fi
 {% else %}
-iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j REJECT
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j REJECT
+fi
 {% endif %}
 {% elif rule.action == 'accept' %}
 {% if protocol == 'all' %}
-iptables -A {{ chain }} -m set --match-set {{ rule.ipset }} src -j ACCEPT
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j ACCEPT
+fi
 {% else %}
-iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ rule.ipset }} src -j ACCEPT
+if ipset list {{ ipset_name }} &>/dev/null; then
+    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j ACCEPT
+fi
 {% endif %}
 {% endif %}
 {% endfor %}
+
 
 # Open ports.
 {# Add a rule for each open port #}
