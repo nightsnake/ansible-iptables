@@ -1,28 +1,13 @@
 #!/bin/bash
+# {{ ansible_managed }}
 # iptables firewall.
 #
 # This file should be located at /etc/firewall.bash, and is meant to work with
-# the `geerlingguy.firewall` Ansible role.
+# the nightsnake.firewall Ansible role.
 #
 # Common port reference:
-#   22: SSH
-#   25: SMTP
-#   80: HTTP
-#   123: NTP
-#   443: HTTPS
-#   2222: SSH alternate
-#   8080: HTTP alternate
-#
-# @author Jeff Geerling
-
-# No spoofing.
-#if [ -e /proc/sys/net/ipv4/conf/all/rp_filter ]
-#then
-#for filter in /proc/sys/net/ipv4/conf/*/rp_filter
-#do
-#echo 1 > $filter
-#done
-#fi
+#   22: SSH, 25: SMTP, 80: HTTP, 123: NTP, 443: HTTPS, 2222: SSH alternate,
+#   8080: HTTP alternate.
 
 # Set the default rules.
 {% if firewall_default_drop_input %}
@@ -53,7 +38,6 @@ iptables -X
 iptables -A INPUT -i lo -j ACCEPT
 
 # Forwarded ports.
-{# Add a rule for each forwarded port #}
 {% for forwarded_port in firewall_forwarded_tcp_ports %}
 iptables -t nat -I PREROUTING -p tcp --dport {{ forwarded_port.src }} -j REDIRECT --to-port {{ forwarded_port.dest }}
 iptables -t nat -I OUTPUT -p tcp -o lo --dport {{ forwarded_port.src }} -j REDIRECT --to-port {{ forwarded_port.dest }}
@@ -69,54 +53,28 @@ iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
 # Accept icmp ping requests.
 iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
 
-# Rules for badasses
-
+# Block rules.
 {% for rule in firewall_block_rules %}
-{{ rule }}
+iptables {{ rule }}
 {% endfor %}
 
-# ipsets
-{# Rules for ipsets #}
+# Rules for ipsets.
 {% for rule in firewall_ipset_rules %}
 {% set chain = rule.chain | default('INPUT') %}
 {% set protocol = rule.protocol | default('all') %}
 {% set ipset_name = rule.ipset %}
-{% if rule.action == 'drop' %}
 {% if protocol == 'all' %}
 if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j DROP
+    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j {{ rule.action | upper }}
 fi
 {% else %}
 if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j DROP
+    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j {{ rule.action | upper }}
 fi
-{% endif %}
-{% elif rule.action == 'reject' %}
-{% if protocol == 'all' %}
-if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j REJECT
-fi
-{% else %}
-if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j REJECT
-fi
-{% endif %}
-{% elif rule.action == 'accept' %}
-{% if protocol == 'all' %}
-if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -m set --match-set {{ ipset_name }} src -j ACCEPT
-fi
-{% else %}
-if ipset list {{ ipset_name }} &>/dev/null; then
-    iptables -A {{ chain }} -p {{ protocol }} -m set --match-set {{ ipset_name }} src -j ACCEPT
-fi
-{% endif %}
 {% endif %}
 {% endfor %}
 
-
 # Open ports.
-{# Add a rule for each open port #}
 {% for port in firewall_allowed_tcp_ports %}
 iptables -A INPUT -p tcp -m tcp --dport {{ port }} -j ACCEPT
 {% endfor %}
@@ -124,34 +82,30 @@ iptables -A INPUT -p tcp -m tcp --dport {{ port }} -j ACCEPT
 iptables -A INPUT -p udp -m udp --dport {{ port }} -j ACCEPT
 {% endfor %}
 
-  # Allow NTP traffic for time synchronization.
-  iptables -A OUTPUT -p udp --dport 123 -j ACCEPT
-  iptables -A INPUT -p udp --sport 123 -j ACCEPT
+# Allow NTP traffic for time synchronization.
+iptables -A OUTPUT -p udp --dport 123 -j ACCEPT
+iptables -A INPUT -p udp --sport 123 -j ACCEPT
 
 # Additional custom rules.
 {% for rule in firewall_additional_rules %}
-{{ rule }}
+iptables {{ rule }}
 {% endfor %}
-
-# Log EVERYTHING (ONLY for Debug).
-# iptables -A INPUT -j LOG
 
 {% if firewall_log_dropped_packets %}
 # Log other incoming requests (all of which are dropped) at 15/minute max.
 iptables -A INPUT -m limit --limit 15/minute -j LOG --log-level 7 --log-prefix "Dropped by firewall: "
 {% endif %}
 
-# Drop all other traffic.
-# 
-{% if firewall_default_drop_input %}
-# Default policy is drop
-{% else %}
+{% if not firewall_default_drop_input %}
+# Default policy is ACCEPT, so add an explicit drop rule.
 iptables -A INPUT -j DROP
 {% endif %}
 
 {% if firewall_enable_ipv6 %}
-# Configure IPv6 if ip6tables is present.
-if [ -x "$(which ip6tables 2>/dev/null)" ]; then
+# Configure IPv6 only when ip6tables can actually talk to the kernel (the
+# ip6_tables module is unavailable when ipv6.disable=1 or in containers without
+# IPv6 netfilter, which makes every ip6tables command fail).
+if [ -x "$(command -v ip6tables 2>/dev/null)" ] && ip6tables -L >/dev/null 2>&1; then
 
 # Set the default rules.
 {% if firewall_default_drop_input %}
@@ -171,56 +125,49 @@ ip6tables -P OUTPUT ACCEPT
 {% endif %}
 
 {% if firewall_flush_rules_and_chains %}
-  # Remove all rules and chains.
-  ip6tables -F
-  ip6tables -X
+# Remove all rules and chains.
+ip6tables -F
+ip6tables -X
 {% endif %}
 
-  # Accept traffic from loopback interface (localhost).
-  ip6tables -A INPUT -i lo -j ACCEPT
+# Accept traffic from loopback interface (localhost).
+ip6tables -A INPUT -i lo -j ACCEPT
 
-  # Allow established connections:
-  ip6tables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+# Allow established connections:
+ip6tables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
 
-  # Open ports.
-{# Add a rule for each open port #}
+# Open ports.
 {% for port in firewall_allowed_tcp_ports %}
-  ip6tables -A INPUT -p tcp -m tcp --dport {{ port }} -j ACCEPT
+ip6tables -A INPUT -p tcp -m tcp --dport {{ port }} -j ACCEPT
 {% endfor %}
 {% for port in firewall_allowed_udp_ports %}
-  ip6tables -A INPUT -p udp -m udp --dport {{ port }} -j ACCEPT
+ip6tables -A INPUT -p udp -m udp --dport {{ port }} -j ACCEPT
 {% endfor %}
 
-  # Accept ICMPv6 message types necessary for SLAAC plus echo request/reply
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 128 -j ACCEPT  # Echo Request
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 129 -j ACCEPT  # Echo Reply
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 133 -j ACCEPT  # Router Solicitation
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 134 -j ACCEPT  # Router Advertisement
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT  # Neighbor Solicitation
-  ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT  # Neighbor Advertisement
+# Accept ICMPv6 message types necessary for SLAAC plus echo request/reply.
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 128 -j ACCEPT
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 129 -j ACCEPT
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 133 -j ACCEPT
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 134 -j ACCEPT
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 135 -j ACCEPT
+ip6tables -A INPUT -p ipv6-icmp --icmpv6-type 136 -j ACCEPT
 
-  # Allow NTP traffic for time synchronization.
-  ip6tables -A OUTPUT -p udp --dport 123 -j ACCEPT
-  ip6tables -A INPUT -p udp --sport 123 -j ACCEPT
+# Allow NTP traffic for time synchronization.
+ip6tables -A OUTPUT -p udp --dport 123 -j ACCEPT
+ip6tables -A INPUT -p udp --sport 123 -j ACCEPT
 
-  # Additional custom rules.
+# Additional custom rules.
 {% for rule in firewall_ip6_additional_rules %}
-  {{ rule }}
+ip6tables {{ rule }}
 {% endfor %}
-
-  # Log EVERYTHING (ONLY for Debug).
-  # ip6tables -A INPUT -j LOG
 
 {% if firewall_log_dropped_packets %}
-  # Log other incoming requests (all of which are dropped) at 15/minute max.
-  ip6tables -A INPUT -m limit --limit 15/minute -j LOG --log-level 7 --log-prefix "Dropped by firewall: "
+# Log other incoming requests (all of which are dropped) at 15/minute max.
+ip6tables -A INPUT -m limit --limit 15/minute -j LOG --log-level 7 --log-prefix "Dropped by firewall: "
 {% endif %}
 
-# Drop all other traffic.
-# 
-{% if firewall_default_drop_input %}
-# Default policy is drop
-{% else %}
+{% if not firewall_default_drop_input %}
+# Default policy is ACCEPT, so add an explicit drop rule.
 ip6tables -A INPUT -j DROP
 {% endif %}
 

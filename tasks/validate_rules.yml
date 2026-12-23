@@ -1,0 +1,25 @@
+---
+# Validate that any source/destination address referenced in the custom rules is
+# a valid IP address (IPv4 or IPv6), catching mistakes such as a hostname or
+# NXDOMAIN value used where an IP/CIDR is required.
+
+- name: Gather all custom rule strings
+  ansible.builtin.set_fact:
+    _all_rule_strings: "{{ firewall_additional_rules + firewall_ip6_additional_rules + firewall_block_rules }}"
+
+- name: Extract source/destination addresses from rules
+  ansible.builtin.set_fact:
+    _rule_addresses: >-
+      {{ _all_rule_strings
+         | map('regex_findall', '(?:-s|-d|--source|--destination|--to-source|--to-destination)[ =](\\S+)')
+         | flatten
+         | unique
+         | list }}
+
+- name: Validate each address is a valid IP
+  ansible.builtin.assert:
+    that:
+      - item | ansible.utils.ipaddr | ternary(true, false)
+    fail_msg: "Firewall rule references an invalid IP address: '{{ item }}' (a hostname or NXDOMAIN value was used where an IP/CIDR is required)"
+  loop: "{{ _rule_addresses }}"
+  when: _rule_addresses | length > 0

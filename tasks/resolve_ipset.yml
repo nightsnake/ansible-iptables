@@ -1,0 +1,20 @@
+---
+# Resolve a single ipset definition (loop_var: ipset_item) into its entries,
+# accumulating the result into `_resolved_ipsets`.
+
+- name: Read entries from file
+  ansible.builtin.set_fact:
+    _file_entries: >-
+      {{ lookup('ansible.builtin.file', ipset_item.file).splitlines()
+         | map('trim')
+         | reject('match', '^\\s*$|^#')
+         | list }}
+  when: ipset_item.file is defined
+
+- name: Accumulate resolved ipset definition
+  ansible.builtin.set_fact:
+    _resolved_ipsets: >-
+      {{ (_resolved_ipsets | default([]))
+         + [{'name': ipset_item.name,
+             'type': ipset_item.type | default('hash:net'),
+             'entries': (ipset_item.list | default([])) + (_file_entries | default([]))}] }}

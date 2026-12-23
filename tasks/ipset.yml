@@ -1,118 +1,77 @@
 ---
-- name: "Include OS-specific variables for ipset"
-  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
-  when: 
-    - ansible_facts['os_family'] != "Windows"
-    - ansible_facts['os_family'] in ['Debian', 'Ubuntu', 'RedHat', 'CentOS', 'Fedora']
-  tags: ['always']
-
-- name: "Install required ipset packages"
+- name: Install required ipset packages
   ansible.builtin.package:
     name: "{{ firewall_ipset_packages }}"
     state: present
-  when: 
-    - ansible_facts['os_family'] != "Windows"
-    - firewall_ipset_packages is defined
-    - not ansible_check_mode  # Skip in check-mode
-  tags: ['ipset', 'packages']
+  tags: [ipset, packages]
 
-- name: "Create directory for ipset configuration backups"
-  ansible.builtin.file:
-    path: /etc/ipset
-    state: directory
-    mode: '0755'
-  when: not ansible_check_mode  # Skip in check-mode
-  tags: ['ipset', 'configuration']
-
-- name: "Get list of existing ipsets"
-  ansible.builtin.command: ipset list -n
-  register: existing_ipsets
-  changed_when: false
-  check_mode: false
-  failed_when: false  # Don't fail if ipset doesn't exist
-  when: not ansible_check_mode  # Skip in check-mode
-  tags: ['ipset', 'info']
-
-- name: "Set existing_ipsets fact for check-mode"
-  ansible.builtin.set_fact:
-    existing_ipsets:
-      stdout_lines: []
-      rc: 0
-  when: 
-    - ansible_check_mode
-    - firewall_ipset_list | length > 0
-  tags: ['ipset', 'info']
-
-- name: "Ensure ipsets are in desired state"
-  ansible.builtin.include_tasks: manage_ipset.yml
+- name: Resolve ipset definitions
+  ansible.builtin.include_tasks: resolve_ipset.yml
   loop: "{{ firewall_ipset_list }}"
   loop_control:
     loop_var: ipset_item
-  vars:
-    ipset_name: "{{ ipset_item.name }}"
-  when: 
-    - not ansible_check_mode
-    - firewall_ipset_list | length > 0
-  tags: ['ipset', 'manage']
+  tags: [ipset, resolve]
 
-- name: "Remove ipsets not defined in configuration"
+- name: Gather existing ipsets
+  ansible.builtin.command: ipset list -n
+  register: _existing_ipsets_result
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [ipset, info]
+
+- name: Ensure ipset configuration directory exists
+  ansible.builtin.file:
+    path: /etc/ipset
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [ipset, restore]
+
+- name: Manage ipsets
+  ansible.builtin.include_tasks: manage_ipset.yml
+  loop: "{{ _resolved_ipsets | default([]) }}"
+  loop_control:
+    loop_var: ipset_item
+  tags: [ipset, manage]
+
+- name: Remove ipsets not defined in configuration
   ansible.builtin.include_tasks: remove_ipset.yml
-  loop: "{{ existing_ipsets.stdout_lines }}"
+  loop: "{{ _existing_ipsets_result.stdout_lines | default([]) }}"
   loop_control:
     loop_var: existing_ipset
   when:
-    - not ansible_check_mode
     - firewall_flush_ipsets | bool
     - existing_ipset not in (firewall_ipset_list | map(attribute='name') | list)
-  tags: ['ipset', 'remove']
+  tags: [ipset, remove]
 
-- name: "Check if any ipset save files exist"
-  ansible.builtin.find:
-    paths: /etc/ipset
-    patterns: "*.save"
-    file_type: file
-  register: ipset_save_files
-  when: not ansible_check_mode
-  tags: ['ipset', 'restore']
-
-- name: "Create unified restore file for all ipsets"
-  ansible.builtin.shell:
-    cmd: "cat /etc/ipset/*.save > /etc/ipset/ipset.restore"
-    creates: /etc/ipset/ipset.restore
-  when: 
-    - not ansible_check_mode
-    - ipset_save_files.files | length > 0
-  tags: ['ipset', 'restore']
-
-- name: "Create empty restore file if no ipsets exist"
-  ansible.builtin.copy:
-    content: ""
+- name: Generate ipset restore file
+  ansible.builtin.template:
+    src: ipset_restore.j2
     dest: /etc/ipset/ipset.restore
-    force: false
-    mode: '0644'
-  when:
-    - not ansible_check_mode
-    - ipset_save_files.files | length == 0
-  tags: ['ipset', 'restore']
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [ipset, restore]
 
-- name: "Create systemd service for ipset restore"
+- name: Create systemd service for ipset restore
   ansible.builtin.template:
     src: ipset-restore.service.j2
     dest: /etc/systemd/system/ipset-restore.service
-    mode: '0644'
-  when: 
-    - not ansible_check_mode
-    - ansible_facts['service_mgr'] == "systemd"
-  register: ipset_service
-  tags: ['ipset', 'systemd']
+    owner: root
+    group: root
+    mode: "0644"
+  when: ansible_facts.service_mgr == 'systemd'
+  register: _ipset_service
+  tags: [ipset, systemd]
 
-- name: "Enable and start ipset-restore service"
-  ansible.builtin.systemd:
+- name: Enable and start ipset-restore service
+  ansible.builtin.service:
     name: ipset-restore.service
     enabled: true
     daemon_reload: true
-  when: 
-    - not ansible_check_mode
-    - ansible_facts['service_mgr'] == "systemd"
-    - ipset_service.changed or ipset_service is not defined
-  tags: ['ipset', 'systemd']
+  when:
+    - ansible_facts.service_mgr == 'systemd'
+    - _ipset_service.changed
+  tags: [ipset, systemd]

@@ -1,30 +1,38 @@
 ---
-- name: "Disable other firewall services"
-  when: 
-    - not ansible_check_mode
-    - firewall_disable_ufw | bool or firewall_disable_firewalld | bool
+- name: Disable other firewall services
+  when: firewall_disable_ufw | bool or firewall_disable_firewalld | bool or firewall_disable_nftables | bool
   block:
-    - name: "Disable UFW service"
+    - name: Disable UFW service
       ansible.builtin.service:
         name: ufw
         state: stopped
         enabled: false
       when: firewall_disable_ufw | bool
-      register: ufw_disabled
-      ignore_errors: true
+      register: _ufw_disabled
+      failed_when: false
 
-    - name: "Disable firewalld service"
+    - name: Disable firewalld service
       ansible.builtin.service:
         name: firewalld
         state: stopped
         enabled: false
       when: firewall_disable_firewalld | bool
-      register: firewalld_disabled
-      ignore_errors: true
+      register: _firewalld_disabled
+      failed_when: false
 
-    - name: "Display information about disabled firewalls"
+    - name: Disable nftables service
+      ansible.builtin.service:
+        name: nftables
+        state: stopped
+        enabled: false
+      when: firewall_disable_nftables | bool
+      register: _nftables_disabled
+      failed_when: false
+
+    - name: Display information about disabled firewalls
       ansible.builtin.debug:
-        msg: 
-          - "UFW disabled: {{ ufw_disabled.changed | default(false) if ufw_disabled is defined else 'not attempted' }}"
-          - "Firewalld disabled: {{ firewalld_disabled.changed | default(false) if firewalld_disabled is defined else 'not attempted' }}"
-      when: ufw_disabled is defined or firewalld_disabled is defined
+        msg:
+          - "UFW disabled: {{ _ufw_disabled.changed | default(false) if _ufw_disabled is defined else 'not attempted' }}"
+          - "Firewalld disabled: {{ _firewalld_disabled.changed | default(false) if _firewalld_disabled is defined else 'not attempted' }}"
+          - "nftables disabled: {{ _nftables_disabled.changed | default(false) if _nftables_disabled is defined else 'not attempted' }}"
+      when: _ufw_disabled is defined or _firewalld_disabled is defined or _nftables_disabled is defined

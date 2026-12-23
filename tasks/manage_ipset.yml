@@ -1,138 +1,67 @@
 ---
-- name: "Read entries from file"
-  ansible.builtin.set_fact:
-    file_entries: "{{ lookup('file', ipset_item.file) | split('\n') | map('trim') | reject('equalto', '') | reject('match', '^#') | map('regex_replace', '[\\s\\n\\r]+', '') | select('match', '^[0-9a-fA-F:./-]+$') | list }}"
-  when: 
-    - ipset_item.file is defined
-    - not ansible_check_mode
+# Manage a single ipset (loop_var: ipset_item with name/type/entries).
 
-- name: "Build IP list for ipset"
-  ansible.builtin.set_fact:
-    ipset_entries: "{{ (ipset_item.list | default([])) + file_entries }}"
-  when: 
-    - ipset_item.file is defined or ipset_item.list is defined
-    - not ansible_check_mode
+- name: Validate ipset entries are valid IP addresses or networks
+  ansible.builtin.assert:
+    that:
+      - item | ansible.utils.ipaddr | ternary(true, false)
+    fail_msg: "ipset '{{ ipset_item.name }}' contains an invalid entry: '{{ item }}' (expected an IP address or CIDR network)"
+  loop: "{{ ipset_item.entries | default([]) }}"
+  when: ipset_item.entries | default([]) | length > 0
 
-- name: "Debug entries from file"
-  ansible.builtin.debug:
-    msg: 
-      - "File: {{ ipset_item.file }}"
-      - "Entries count: {{ ipset_entries | length }}"
-      - "All entries: {{ ipset_entries }}"
-  when: 
-    - ipset_item.file is defined
-    - not ansible_check_mode
+- name: Check if ipset exists
+  ansible.builtin.command: ipset list {{ ipset_item.name }} -n
+  register: _ipset_exists
+  changed_when: false
+  failed_when: false
+  check_mode: false
 
-- name: "Manage ipset idempotently"
-  when: 
-    - ipset_name | length > 0
-    - not ansible_check_mode
-  block:
-    - name: "Check if ipset exists"
-      ansible.builtin.command:
-        cmd: "ipset list {{ ipset_name }} -n"
-      register: ipset_exists
-      failed_when: false
-      changed_when: false
-      check_mode: false
+- name: Get current ipset type
+  ansible.builtin.shell: |
+    set -o pipefail
+    ipset save {{ ipset_item.name }} | awk '/^create/ {print $3}'
+  register: _current_type
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _ipset_exists.rc == 0
+  args:
+    executable: /bin/bash
 
-    - name: "Get current ipset type"
-      ansible.builtin.shell:
-        cmd: "ipset list {{ ipset_name }} | grep -oP 'Type: \\K\\S+'"
-      register: current_ipset_type
-      failed_when: false
-      changed_when: false
-      check_mode: false
-      when: ipset_exists.rc == 0
+- name: Destroy existing ipset when type changed
+  ansible.builtin.command: ipset destroy {{ ipset_item.name }}
+  changed_when: true
+  when:
+    - _ipset_exists.rc == 0
+    - _current_type.stdout | default('') | trim != ipset_item.type
 
-    - name: "Get current ipset entries"
-      ansible.builtin.shell:
-        cmd: "ipset list {{ ipset_name }} | grep -v '^Type:' | grep -v '^Members:' | grep -v '^$' | grep -v 'Name:' | grep -v 'Header:' | grep -v 'Size:' | grep -v 'References:' | grep -v 'Number of entries:' | awk '{print $1}' | sort"
-      register: current_entries
-      changed_when: false
-      check_mode: false
-      when: 
-        - ipset_exists.rc == 0
-        - ipset_entries | length > 0
+- name: Create ipset
+  ansible.builtin.command: ipset create {{ ipset_item.name }} {{ ipset_item.type }} comment
+  changed_when: true
+  when: >-
+    _ipset_exists.rc != 0
+    or (_current_type.stdout | default('') | trim != ipset_item.type)
 
-    - name: "Create or recreate ipset if needed"
-      block:
-        - name: "Destroy existing ipset if type changed"
-          ansible.builtin.command:
-            cmd: "ipset destroy {{ ipset_name }}"
-          when:
-            - ipset_exists.rc == 0
-            - ipset_item.type is defined
-            - ipset_item.type != current_ipset_type.stdout | default('')
-          changed_when: true
+- name: Get current ipset entries
+  ansible.builtin.shell: |
+    set -o pipefail
+    ipset save {{ ipset_item.name }} | awk '/^add/ {print $3}'
+  register: _current_entries
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  args:
+    executable: /bin/bash
 
-        - name: "Create ipset"
-          ansible.builtin.command:
-            cmd: "ipset create {{ ipset_name }} {{ ipset_item.type | default('hash:net') }} comment"
-          when:
-            - ipset_exists.rc != 0 or (ipset_item.type is defined and ipset_item.type != current_ipset_type.stdout | default(''))
-          changed_when: true
+- name: Add missing entries to ipset
+  ansible.builtin.command: ipset add {{ ipset_item.name }} {{ item }} comment "{{ ipset_item.name }}" -exist
+  loop: "{{ ipset_item.entries | default([]) }}"
+  changed_when: true
+  when: item not in (_current_entries.stdout_lines | default([]))
 
-        - name: "Add missing entries to ipset"
-          ansible.builtin.command:
-            cmd: "ipset add {{ ipset_name }} {{ item }} comment '{{ ipset_item.name }}_entry'"
-          loop: "{{ ipset_entries }}"
-          when:
-            - ipset_entries | length > 0
-            - item | length > 0
-            - item | length < 256
-            - item not in current_entries.stdout_lines | default([])
-          changed_when: true
-          ignore_errors: true
-
-        - name: "Remove extra entries from ipset"
-          ansible.builtin.command:
-            cmd: "ipset del {{ ipset_name }} {{ item }}"
-          loop: "{{ current_entries.stdout_lines | default([]) }}"
-          when:
-            - ipset_entries | length > 0
-            - item not in ipset_entries
-          changed_when: true
-          ignore_errors: true
-
-        - name: "Save ipset configuration"
-          ansible.builtin.shell:
-            cmd: "ipset save {{ ipset_name }} > /etc/ipset/{{ ipset_name }}.save"
-          when: ipset_entries | length > 0
-          changed_when: true
-
-      when: ipset_entries | length > 0
-
-    - name: "Handle empty ipset"
-      block:
-        - name: "Destroy ipset if it has entries but should be empty"
-          ansible.builtin.command:
-            cmd: "ipset destroy {{ ipset_name }}"
-          when: ipset_exists.rc == 0
-          changed_when: true
-
-        - name: "Create empty ipset"
-          ansible.builtin.command:
-            cmd: "ipset create {{ ipset_name }} {{ ipset_item.type | default('hash:net') }} comment"
-          when: ipset_exists.rc == 0
-          changed_when: true
-
-        - name: "Remove save file"
-          ansible.builtin.file:
-            path: "/etc/ipset/{{ ipset_name }}.save"
-            state: absent
-          when: ipset_exists.rc == 0
-      when: ipset_entries | length == 0
-
-  vars:
-    ipset_name: "{{ ipset_item.name }}"
-    ipset_entries: "{{ ipset_entries | default([]) }}"
-
-- name: "Skip ipset management in check-mode"
-  ansible.builtin.debug:
-    msg: "Skipping ipset management for {{ ipset_item.name }} in check-mode"
-  when: 
-    - ansible_check_mode
-    - ipset_item.name is defined
-  vars:
-    ipset_name: "{{ ipset_item.name }}"
+- name: Remove extra entries from ipset
+  ansible.builtin.command: ipset del {{ ipset_item.name }} {{ item }}
+  loop: "{{ _current_entries.stdout_lines | default([]) }}"
+  changed_when: true
+  failed_when: false
+  when: item not in (ipset_item.entries | default([]))

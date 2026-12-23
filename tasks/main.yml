@@ -1,46 +1,50 @@
 ---
-- name: "Include OS-specific variables"
-  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
-  when: 
-    - ansible_facts['os_family'] != "Windows"
-    - ansible_facts['os_family'] in ['Debian', 'Ubuntu', 'RedHat', 'CentOS', 'Fedora']
-  tags: ['always']
-  
-- name: Ensure iptables is present
-  ansible.builtin.package: name=iptables state=present
+- name: Include OS-specific variables
+  ansible.builtin.include_vars: "{{ ansible_facts.os_family }}.yml"
+  when: ansible_facts.os_family in ['Debian', 'RedHat', 'Fedora', 'CentOS', 'Ubuntu']
+  tags: always
 
-- name: Ensure ipset is present
+- name: Ensure iptables is present
+  ansible.builtin.package:
+    name: iptables
+    state: present
+
+- name: Validate firewall rule syntax
+  ansible.builtin.include_tasks: validate_rules.yml
+
+- name: Manage ipsets
   ansible.builtin.include_tasks: ipset.yml
   when: firewall_ipset_list | length > 0
 
-- name: Copy firewall script into place.
+- name: Copy firewall script into place
   ansible.builtin.template:
     src: firewall.bash.j2
     dest: /etc/firewall.bash
     owner: root
     group: root
-    mode: '0744'
-  notify: restart firewall
+    mode: "0744"
+    validate: bash -n %s
+  notify: Restart firewall
 
-- name: Copy firewall init script into place.
+- name: Copy firewall init script into place
   ansible.builtin.template:
     src: firewall.init.j2
     dest: /etc/init.d/firewall
     owner: root
     group: root
-    mode: '0755'
-  when: "ansible_facts['service_mgr'] != 'systemd'"
+    mode: "0755"
+  when: ansible_facts.service_mgr != 'systemd'
 
-- name: Copy firewall systemd unit file into place (for systemd systems).
+- name: Copy firewall systemd unit file into place
   ansible.builtin.template:
     src: firewall.unit.j2
     dest: /etc/systemd/system/firewall.service
     owner: root
     group: root
-    mode: '0644'
-  when: "ansible_facts['service_mgr'] == 'systemd'"
+    mode: "0644"
+  when: ansible_facts.service_mgr == 'systemd'
 
-- name: Configure the firewall service.
+- name: Configure the firewall service
   ansible.builtin.service:
     name: firewall
     state: "{{ firewall_state }}"
@@ -48,4 +52,4 @@
 
 - name: Disable other firewalls
   ansible.builtin.import_tasks: disable-other-firewalls.yml
-  when: firewall_disable_firewalld or firewall_disable_ufw
+  when: firewall_disable_firewalld or firewall_disable_ufw or firewall_disable_nftables

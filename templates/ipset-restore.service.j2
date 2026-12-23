@@ -1,16 +1,14 @@
-{# templates/ipset-restore.service.j2 #}
 [Unit]
 Description=Restore ipset rules after reboot
 Documentation=man:ipset(8)
-Before=iptables.service
+Before=iptables.service firewall.service
 After=network.target
 
 [Service]
 Type=oneshot
-ExecStart=/sbin/ipset restore -f /etc/ipset/ipset.restore
-ExecReload=/sbin/ipset restore -f /etc/ipset/ipset.restore
-RemainAfterExit=true
-StandardOutput=journal
+ExecStart=/sbin/ipset restore -f -exist /etc/ipset/ipset.restore
+ExecReload=/sbin/ipset restore -f -exist /etc/ipset/ipset.restore
+RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
