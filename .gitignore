@@ -1,3 +1,7 @@
 *.retry
 */__pycache__
 *.pyc
+.ansible/
+.molecule/
+__pycache__/
+*.pyc

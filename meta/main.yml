@@ -1,31 +1,33 @@
 ---
 galaxy_info:
-  role_name: iptables
-  author: "Jeff Geerling, nightsnake"
-  description: "Ansible role to configure iptables and ip6tables firewall, with optional IPSet management."
-  license: "MIT"
-  min_ansible_version: "2.10"
-
+  role_name: firewall
+  namespace: nightsnake
+  author: Jeff Geerling, nightsnake
+  description: Configure an iptables/ip6tables firewall with optional IPSet management
+  license: MIT
+  min_ansible_version: "2.14"
   platforms:
-    - name: "Debian"
+    - name: Debian
       versions:
-        - "buster"
-        - "bullseye"
-        - "bookworm"
-    - name: "Ubuntu"
+        - bookworm
+        - trixie
+    - name: Ubuntu
       versions:
-        - "focal"
-        - "jammy"
-    - name: "EL"
+        - jammy
+        - noble
+    - name: EL
       versions:
         - "8"
         - "9"
-
+    - name: Fedora
+      versions:
+        - all
   galaxy_tags:
     - system
     - firewall
     - iptables
     - ip6tables
+    - nftables
     - netfilter
     - security
     - networking
