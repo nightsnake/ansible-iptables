@@ -1,7 +1,4 @@
 ---
 # Variables for Debian family
-
-# Packages for ipset management on Debian
 firewall_ipset_packages:
   - ipset
-  - iprange  # Debian uses iprange instead of aggregate

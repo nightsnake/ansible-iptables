@@ -1,51 +1,82 @@
 ---
+# =============================================================================
+# Service control
+# =============================================================================
 firewall_state: started
 firewall_enabled_at_boot: true
 
+# Flush all rules and chains before applying the firewall script.
+# Set to false if another process manages iptables (e.g. Docker).
 firewall_flush_rules_and_chains: true
 
-firewall_template: firewall.bash.j2
+# =============================================================================
+# Open ports and forwarding
+# =============================================================================
 firewall_allowed_tcp_ports:
   - "22"
 firewall_allowed_udp_ports: []
-firewall_forwarded_tcp_ports: []
+firewall_forwarded_tcp_ports: []  # - { src: "22", dest: "2222" }
 firewall_forwarded_udp_ports: []
+
+# =============================================================================
+# Custom rules
+# =============================================================================
+# Additional rules are appended verbatim, with `iptables` prepended for IPv4
+# and `ip6tables` for IPv6. Do NOT include the binary name in the rule itself.
+#
+#   firewall_additional_rules:
+#     - "-A INPUT -p tcp --dport 3306 -s 214.192.48.21 -j ACCEPT"
+#     - "-A INPUT -p tcp -m tcp --dport {{ zabbix_server_listenport }} -j ACCEPT"
 firewall_additional_rules: []
-firewall_enable_ipv6: true
 firewall_ip6_additional_rules: []
-firewall_log_dropped_packets: false
 firewall_block_rules: []
 
-# Set to true to ensure other firewall management software is disabled.
-firewall_disable_firewalld: true
-firewall_disable_ufw: true
+firewall_enable_ipv6: true
+firewall_log_dropped_packets: false
 
+# =============================================================================
+# Default policies
+# =============================================================================
 firewall_default_drop_input: true
 firewall_default_drop_forward: true
 firewall_default_drop_output: false
 
-# IPSet management
-firewall_ipset_list: []
-# Example:
-# - name: "my_blacklist"
-#   type: "hash:net"          # optional, default "hash:net"
-#   list:                     # optional, mutually exclusive with 'file'
-#     - "192.168.1.0/24"
-#     - "10.0.0.1"
-#   file: "my_blacklist.txt"  # optional, file in files/ directory
+# =============================================================================
+# Disable conflicting firewalls
+# =============================================================================
+firewall_disable_firewalld: true
+firewall_disable_ufw: true
+firewall_disable_nftables: true
 
-# Remove ipsets not in configuration
+# =============================================================================
+# IPSet management
+# =============================================================================
+firewall_ipset_list: []
+# Each entry supports:
+#   name:  set name (required)
+#   type:  set type (optional, default "hash:net")
+#   list:  entries defined inline (optional; mutually exclusive with file)
+#   file:  path to a file on the controller with one entry per line (optional)
+# Example:
+#   firewall_ipset_list:
+#     - name: "blocked_networks"
+#       type: "hash:net"
+#       list:
+#         - "192.168.1.0/24"
+#         - "10.0.0.1"
+
+# Remove ipsets that are not defined in firewall_ipset_list.
 firewall_flush_ipsets: false
 
-# IPSet packages (will be overridden in OS-specific vars)
+# Packages required for ipset (overridden per OS family in vars/).
 firewall_ipset_packages:
   - ipset
-  - aggregate  # Default fallback
 
-# IPSet rules for iptables
+# iptables rules that reference ipsets.
 firewall_ipset_rules: []
 # Example:
-# - ipset: "my_blacklist"
-#   action: "drop"
-#   protocol: "all"
-#   chain: "INPUT
+#   firewall_ipset_rules:
+#     - ipset: "blocked_networks"
+#       action: "drop"       # drop | reject | accept
+#       protocol: "all"      # optional, default "all"
+#       chain: "INPUT"       # optional, default "INPUT"

@@ -1,7 +1,4 @@
 ---
 # Variables for Ubuntu family
-
-# Packages for ipset management on Ubuntu
 firewall_ipset_packages:
   - ipset
-  - iprange  # Ubuntu also uses iprange

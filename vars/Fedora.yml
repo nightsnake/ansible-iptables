@@ -1,7 +1,4 @@
 ---
 # Variables for Fedora
-
-# Packages for ipset management on Fedora
 firewall_ipset_packages:
   - ipset
-  - aggregate

@@ -1,7 +1,4 @@
 ---
-# Variables for RedHat family (RHEL, CentOS, Fedora, etc.)
-
-# Packages for ipset management on RedHat
+# Variables for RedHat family
 firewall_ipset_packages:
   - ipset
-  - aggregate  # RedHat uses aggregate

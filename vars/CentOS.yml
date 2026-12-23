@@ -1,7 +1,4 @@
 ---
 # Variables for CentOS
-
-# Packages for ipset management on CentOS
 firewall_ipset_packages:
   - ipset
-  - aggregate
