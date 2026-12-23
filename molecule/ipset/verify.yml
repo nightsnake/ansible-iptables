@@ -1,0 +1,60 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: List ipsets
+      ansible.builtin.command: ipset list -n
+      register: _ipsets
+      changed_when: false
+
+    - name: Assert ipsets exist
+      ansible.builtin.assert:
+        that:
+          - "'blocked_networks' in _ipsets.stdout_lines"
+          - "'trusted_hosts' in _ipsets.stdout_lines"
+
+    - name: Check blocked_networks entries
+      ansible.builtin.command: ipset save blocked_networks
+      register: _blocked
+      changed_when: false
+
+    - name: Assert blocked_networks has the configured networks
+      ansible.builtin.assert:
+        that:
+          - "'192.168.1.0/24' in _blocked.stdout"
+          - "'10.0.0.0/8' in _blocked.stdout"
+
+    - name: Check trusted_hosts entries
+      ansible.builtin.command: ipset save trusted_hosts
+      register: _trusted
+      changed_when: false
+
+    - name: Assert trusted_hosts has the configured addresses
+      ansible.builtin.assert:
+        that:
+          - "'203.0.113.10' in _trusted.stdout"
+          - "'203.0.113.11' in _trusted.stdout"
+
+    - name: Assert restore file was generated
+      ansible.builtin.stat:
+        path: /etc/ipset/ipset.restore
+      register: _restore
+
+    - name: Assert restore file exists
+      ansible.builtin.assert:
+        that:
+          - _restore.stat.exists
+
+    - name: Read restore file
+      ansible.builtin.slurp:
+        src: /etc/ipset/ipset.restore
+      register: _restore_content
+
+    - name: Assert restore file contains create/add directives
+      ansible.builtin.assert:
+        that:
+          - "'create blocked_networks hash:net' in (_restore_content.content | b64decode)"
+          - "'create trusted_hosts hash:ip' in (_restore_content.content | b64decode)"
+          - "'add blocked_networks 192.168.1.0/24' in (_restore_content.content | b64decode)"

@@ -1,0 +1,56 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Read the deployed firewall script
+      ansible.builtin.slurp:
+        src: /etc/firewall.bash
+      register: _firewall_script
+
+    - name: Set decoded script as fact
+      ansible.builtin.set_fact:
+        _script: "{{ _firewall_script.content | b64decode }}"
+
+    - name: Assert additional rules are prefixed with iptables
+      ansible.builtin.assert:
+        that:
+          - "'iptables -A INPUT -p tcp -m tcp --dport 3306 -s 214.192.48.21 -j ACCEPT' in _script"
+          - "'iptables iptables' not in _script"
+
+    - name: Assert ip6tables rules are prefixed with ip6tables
+      ansible.builtin.assert:
+        that:
+          - "'ip6tables -A INPUT -p tcp -m tcp --dport 443 -j ACCEPT' in _script"
+
+    - name: Assert allowed ports are present
+      ansible.builtin.assert:
+        that:
+          - "'--dport 22 -j ACCEPT' in _script"
+          - "'--dport 80 -j ACCEPT' in _script"
+
+    - name: Syntax-check the deployed firewall script
+      ansible.builtin.command: bash -n /etc/firewall.bash
+      changed_when: false
+
+    - name: Assert ufw is disabled when present
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['ufw.service'].state != 'running'
+      when: "'ufw.service' in ansible_facts.services"
+
+    - name: Assert firewalld is disabled when present
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['firewalld.service'].state != 'running'
+      when: "'firewalld.service' in ansible_facts.services"
+
+    - name: Assert nftables is disabled when present
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['nftables.service'].state != 'running'
+      when: "'nftables.service' in ansible_facts.services"
